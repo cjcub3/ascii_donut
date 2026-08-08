@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>donut.</title>
+  <style>
+    body {
+      background: #111;
+      color: #eee;
+      font-family: monospace;
+      display: flex;
+      gap: 20px;
+      padding: 20px;
+    }
+
+    #controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 320px;
+      background: #1e1e1e;
+      padding: 15px;
+      border-radius: 8px;
+      border: 1px solid #333;
+    }
+
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85em;
+    }
+
+    input[type="range"],
+    input[type="text"] {
+      width: 100%;
+      background: #2a2a2a;
+      color: #fff;
+      border: 1px solid #444;
+      border-radius: 4px;
+      padding: 4px;
+      box-sizing: border-box;
+    }
+
+    #ascii-screen {
+      background: #000;
+      color: #00ffcc;
+      font-family: 'Courier New', Courier, monospace;
+      font-weight: bold;
+      line-height: 0.8;
+      letter-spacing: 0px;
+      white-space: pre;
+      border: 1px solid #444;
+      border-radius: 8px;
+      padding: 10px;
+      overflow: hidden;
+      user-select: none;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="controls">
+    <h3>Adjust</h3>
+
+    <div class="control-group">
+      <div class="label-row"><span>ASCII Character Density Ramp</span></div>
+      <input type="text" id="asciiRamp" value=".,-~:;=!*#$@">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Font Size (px)</span><span id="v-fontSize">12</span></div>
+      <input type="range" id="fontSize" min="6" max="24" step="1" value="6">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>r (Thickness of Tube)</span><span id="v-r">1</span></div>
+      <input type="range" id="r" min="0.1" max="3" step="0.1" value="1">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>R (Size of Hole)</span><span id="v-R">2</span></div>
+      <input type="range" id="R" min="0.5" max="5" step="0.1" value="2.4">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Angle A (X rotation)</span><span id="v-A">0.6</span></div>
+      <input type="range" id="A" min="0" max="6.28" step="0.05" value="2">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Angle B (Z rotation)</span><span id="v-B">1.2</span></div>
+      <input type="range" id="B" min="0" max="6.28" step="0.05" value="1.2">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Z (Camera) Distance</span><span id="v-Z_DIST">5</span></div>
+      <input type="range" id="Z_DIST" min="2" max="15" step="0.2" value="4">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Theta Step (# rings)</span><span id="v-thetaStep">0.05</span></div>
+      <input type="range" id="thetaStep" min="0.005" max="0.2" step="0.005" value="0.005">
+    </div>
+
+    <div class="control-group">
+      <div class="label-row"><span>Phi Step (# points per ring)</span><span id="v-phiStep">0.02</span></div>
+      <input type="range" id="phiStep" min="0.01" max="0.2" step="0.01" value="0.02">
+    </div>
+  </div>
+
+  <pre id="ascii-screen"></pre>
+
+  <script>
+    const display = document.getElementById("ascii-screen");
+    // columns x rows (# chars)
+    const SCREEN_WIDTH = 160;
+    const SCREEN_HEIGHT = 100;
+
+    // scaling consts (ascii characters usually ~4:3)
+    const K1 = 40;
+    const K2 = 30;
+
+    // light source direction
+    const LX = 0;
+    const LY = 1 / Math.SQRT2;
+    const LZ = -1 / Math.SQRT2;
+
+    const inputIds = ["r", "R", "A", "B", "Z_DIST", "thetaStep", "phiStep", "fontSize"];
+
+    function draw() {
+      // read slider values
+      const params = {};
+      inputIds.forEach(id => {
+        const val = parseFloat(document.getElementById(id).value);
+        params[id] = val;
+        document.getElementById(`v-${id}`).innerText = val;
+      });
+
+      const ramp = document.getElementById("asciiRamp").value || " ";
+      const { r, R, A, B, Z_DIST, thetaStep, phiStep, fontSize } = params;
+
+      display.style.fontSize = `${fontSize}px`;
+
+      // z buffer
+      const bufferSize = SCREEN_WIDTH * SCREEN_HEIGHT;
+      const outputBuffer = new Array(bufferSize).fill(" ");
+      const zBuffer = new Array(bufferSize).fill(0);
+
+      // reduce recalculation of cos and sin
+      const cosA = Math.cos(A), sinA = Math.sin(A);
+      const cosB = Math.cos(B), sinB = Math.sin(B);
+
+      // rasterisation by parametric
+      for (let phi = 0; phi < 2 * Math.PI; phi += phiStep) {
+        const cosPhi = Math.cos(phi), sinPhi = Math.sin(phi);
+
+        for (let theta = 0; theta < 2 * Math.PI; theta += thetaStep) {
+          const cosTheta = Math.cos(theta), sinTheta = Math.sin(theta);
+
+          // unrotated donut coordinates
+          const circleX = R + r * cosPhi;
+          const x = circleX * sinTheta;
+          const y = r * sinPhi;
+          const z = circleX * cosTheta;
+
+          // normal vectors
+          const nx = cosPhi * sinTheta;
+          const ny = sinPhi;
+          const nz = cosPhi * cosTheta;
+
+          // rotate by rotation matrix
+          const x_prime = x * cosB - y * sinB * cosA + z * sinB * sinA;
+          const y_prime = x * sinB + y * cosB * cosA - z * cosB * sinA;
+          const z_prime = y * sinA + z * cosA;
+
+          // rotate normals
+          const nx_prime = nx * cosB - ny * sinB * cosA + nz * sinB * sinA;
+          const ny_prime = nx * sinB + ny * cosB * cosA - nz * cosB * sinA;
+          const nz_prime = ny * sinA + nz * cosA;
+
+          // project onto screen
+          const z_total = z_prime + Z_DIST;
+          const oo = 1 / z_total; // inverse depth (saves on division)
+
+          const X_screen = Math.floor(SCREEN_WIDTH / 2 + K1 * oo * x_prime);
+          const Y_screen = Math.floor(SCREEN_HEIGHT / 2 - K2 * oo * y_prime);
+
+          if (X_screen >= 0 && X_screen < SCREEN_WIDTH && Y_screen >= 0 && Y_screen < SCREEN_HEIGHT) {
+            const bufferIdx = Y_screen * SCREEN_WIDTH + X_screen;
+
+            // store closest into z buffer
+            if (oo > zBuffer[bufferIdx]) {
+              zBuffer[bufferIdx] = oo;
+
+              // luminance by Lambertian Surface Shading (N·L)
+              const luminance = nx_prime * LX + ny_prime * LY + nz_prime * LZ;
+
+              if (luminance > 0) {
+                // map luminance to custom chars
+                const rampIdx = Math.floor(luminance * (ramp.length - 1));
+                outputBuffer[bufferIdx] = ramp[rampIdx];
+              } else {
+                // shadow
+                outputBuffer[bufferIdx] = ramp[0];
+              }
+            }
+          }
+        }
+      }
+
+      // draw buffer into final ASCII output
+      let finalOutput = "";
+      for (let y = 0; y < SCREEN_HEIGHT; y++) {
+        const rowStart = y * SCREEN_WIDTH;
+        finalOutput += outputBuffer.slice(rowStart, rowStart + SCREEN_WIDTH).join("") + "\n";
+      }
+      display.textContent = finalOutput;
+    }
+
+    // listeners
+    inputIds.forEach(id => {
+      document.getElementById(id).addEventListener("input", draw);
+    });
+    document.getElementById("asciiRamp").addEventListener("input", draw);
+
+    draw();
+  </script>
+</body>
+
+</html>
